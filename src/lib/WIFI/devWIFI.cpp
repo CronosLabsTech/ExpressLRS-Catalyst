@@ -1304,6 +1304,13 @@ static void HandleWebUpdate()
         WiFi.setPhyMode(WIFI_PHY_MODE_11N);
         #elif defined(PLATFORM_ESP32)
         WiFi.setTxPower(WIFI_POWER_11dBm);   // Catalyst: 19.5dBm unstable, cause unknown
+        // Catalyst: pin this interface to a 20 MHz channel. HT40 would double the
+        // WiFi footprint inside the same 2.4 GHz band the SX1281 link uses, and the
+        // config pages are far too small to gain anything from the extra width.
+        if (esp_wifi_set_bandwidth(WIFI_IF_AP, WIFI_BW_HT20) != ESP_OK)
+        {
+            DBGLN("Could not force HT20 on the AP");
+        }
         #endif
         WiFi.softAPConfig(ipAddress, ipAddress, netMsk);
         WiFi.softAP(wifi_ap_ssid, wifi_ap_password);
@@ -1325,6 +1332,13 @@ static void HandleWebUpdate()
         WiFi.setPhyMode(WIFI_PHY_MODE_11N);
         #elif defined(PLATFORM_ESP32)
         WiFi.setTxPower(WIFI_POWER_11dBm);   // Catalyst: 19.5dBm unstable, cause unknown
+        // Catalyst: pin this interface to a 20 MHz channel. HT40 would double the
+        // WiFi footprint inside the same 2.4 GHz band the SX1281 link uses, and the
+        // config pages are far too small to gain anything from the extra width.
+        if (esp_wifi_set_bandwidth(WIFI_IF_STA, WIFI_BW_HT20) != ESP_OK)
+        {
+            DBGLN("Could not force HT20 on the station");
+        }
         WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);
         WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);
         #endif

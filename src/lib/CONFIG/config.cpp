@@ -1279,6 +1279,13 @@ RxConfig::SetDefaults(bool commit)
     if (GPIO_PIN_NSS_2 != UNDEF_PIN)
         m_config.antennaMode = 0; // 0 is diversity for dual radio
 
+#if defined(PLATFORM_ESP32_C3)
+    // Catalyst ships in differential mix with the AM32 passthrough closed; both
+    // are the opposite of the memset above, so they must be set explicitly.
+    m_config.catalystMix = 1;        // 1 = differential mix
+    m_config.catalystAm32Block = 1;  // 1 = AM32 config disabled
+#endif
+
     for (int ch=0; ch<PWM_MAX_CHANNELS; ++ch)
     {
         uint8_t mode = som50Hz;

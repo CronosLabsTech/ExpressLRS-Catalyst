@@ -73,6 +73,10 @@
 #define PACKET_TO_TOCK_SLACK 200 // Desired buffer time between Packet ISR and Tock ISR
 ///////////////////
 
+#if defined(PLATFORM_ESP32_C3)
+#include "devCatalystDiag.h"
+#endif
+
 device_affinity_t ui_devices[] = {
   {&Serial0_device, 1},
 #if defined(PLATFORM_ESP32)
@@ -86,6 +90,10 @@ device_affinity_t ui_devices[] = {
   {&Button_device, 0},
   {&AnalogVbat_device, 0},
   {&ServoOut_device, 1},
+#if defined(PLATFORM_ESP32_C3)
+  // after ServoOut_device and AnalogVbat_device so it logs values already updated
+  {&CatalystDiag_device, 0},
+#endif
   {&Baro_device, 0}, // must come after AnalogVbat_device to slow updates
 #if defined(PLATFORM_ESP32) && !defined(PLATFORM_ESP32_C3)
   {&VTxSPI_device, 0},

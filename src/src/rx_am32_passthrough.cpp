@@ -39,6 +39,7 @@
 #include "targets.h"
 #include "logging.h"
 #include "config.h"
+#include "esp32rgb.h"
 
 // GPIO9 drives the shared AM32 /RST net. Not in the hardware JSON: it is the
 // boot strap, already pulled high by the board, which is the correct inactive
@@ -237,6 +238,54 @@ static void traceDump() {
 }
 #endif  // AM32_PASSTHRU_TRACE
 
+// Status LED for the passthrough session.
+//
+// relay() below never returns to the main loop, so the device framework - and
+// with it devRGB - never runs for the whole session. The LED therefore sits dark
+// the entire time the ESCs are held in their bootloader, with nothing on the
+// board indicating which mode it is in. Blink it red at 1Hz instead.
+//
+// Driven directly rather than through devRGB because passthrough is entered from
+// setup() before devicesInit() has run, so the shared driver does not exist yet.
+// Nothing else claims the RMT channel afterwards: this path never returns.
+static ESP32LedDriverGRB *passthruLed = nullptr;
+
+static void passthruLedBegin()
+{
+    if (GPIO_PIN_LED_WS2812 == UNDEF_PIN) {
+        return;
+    }
+    passthruLed = new ESP32LedDriverGRB(1, GPIO_PIN_LED_WS2812);
+    passthruLed->Begin();
+    passthruLed->ClearTo(RgbColor(0), 0, 0);
+    passthruLed->Show();
+}
+
+// 500ms on, 500ms off. Cheap enough to call on every pass of the relay loop;
+// a WS2812 refresh for one pixel is a few tens of microseconds and touches only
+// GPIO8, which is unrelated to the rematrixed UARTs.
+static void passthruLedTick()
+{
+    static constexpr uint32_t BLINK_HALF_PERIOD_MS = 500;
+    static constexpr uint8_t  BLINK_RED = 64;  // dim enough to live with up close
+
+    if (passthruLed == nullptr) {
+        return;
+    }
+
+    static uint32_t lastToggleMs = 0;
+    static bool lit = false;
+
+    const uint32_t now = millis();
+    if (now - lastToggleMs < BLINK_HALF_PERIOD_MS) {
+        return;
+    }
+    lastToggleMs = now;
+    lit = !lit;
+    passthruLed->SetPixelColor(0, lit ? RgbColor(BLINK_RED, 0, 0) : RgbColor(0, 0, 0));
+    passthruLed->Show();
+}
+
 /**
  * Relay until the configurator goes away. Packet-at-a-time with a direction
  * swap - both sides are single-wire, so only one may drive at once. A plain
@@ -256,6 +305,8 @@ static void relay(const Side &host, const Side &esc) {
     uint32_t lastActivity = millis();
 
     while (true) {
+        passthruLedTick();
+
         size_t len = readPacket(*in->port, rxBuffer, firstTimeout);
 
         if (len > 0) {
@@ -379,6 +430,10 @@ bool am32Passthrough_checkAndRun()
     // Park the ESCs before touching anything, so they cannot be running their
     // application while we set up to talk to their bootloader.
     am32HoldReset();
+
+    // From here the board is committed to a passthrough session, so start the
+    // 1Hz red blink that says so.
+    passthruLedBegin();
 
     // Flush before rebinding. DBGLN above writes to BackpackOrLogStrm, which on
     // this board IS Serial (UART0 on the GPIO21 debug pad). bindSingleWire() then

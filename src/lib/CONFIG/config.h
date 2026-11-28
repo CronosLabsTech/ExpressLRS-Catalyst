@@ -244,8 +244,14 @@ typedef struct __attribute__((packed)) {
     uint8_t     uid[UID_LEN];
     // Catalyst additions. Deliberately packed into what upstream calls padding so
     // RX_CONFIG_VERSION does not move: cross-flashing stock ExpressLRS then keeps
-    // the bind instead of triggering SetDefaults. All-zero is current behaviour,
-    // which SetDefaults guarantees by memset, so no default needs setting.
+    // the bind instead of triggering SetDefaults.
+    //
+    // All-zero is NOT the default any more. SetDefaults memsets and then sets
+    // catalystMix and catalystAm32Block to 1, so a freshly defaulted RX comes up
+    // in differential mix with AM32 config disabled. Because the version did not
+    // move, a config written by stock ExpressLRS or by an earlier Catalyst build
+    // is kept as-is and never re-defaulted, so those units still read 0/0 and
+    // behave as tank with AM32 config allowed until changed from the handset.
     uint8_t     catalystMix:1,       // 0 = tank (per-stick), 1 = differential mix
                 catalystAm32Block:1, // 0 = AM32 passthrough allowed, 1 = blocked
                 catalystInvertCh:5,  // 0 = off, else 1-based channel for invert-drive

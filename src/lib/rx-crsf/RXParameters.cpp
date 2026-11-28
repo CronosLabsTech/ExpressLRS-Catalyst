@@ -60,14 +60,14 @@ static selectionParameter luaSBUSFailsafeMode = {
 static selectionParameter luaCatalystMix = {
     {"Drive mix", CRSF_TEXT_SELECTION},
     0, // value
-    "Tank;Mix",
+    "Tank;Mixed",
     STR_EMPTYSPACE
 };
 
 static selectionParameter luaCatalystAm32 = {
     {"AM32 config", CRSF_TEXT_SELECTION},
     0, // value
-    "Allowed;Blocked",
+    "Enabled;Disabled",
     STR_EMPTYSPACE
 };
 
@@ -79,6 +79,20 @@ static selectionParameter luaCatalystInvertCh = {
     "Off;Ch1;Ch2;Ch3;Ch4;Ch5;Ch6;Ch7;Ch8;Ch9;Ch10;Ch11;Ch12;Ch13;Ch14;Ch15;Ch16",
     STR_EMPTYSPACE
 };
+
+// Wipes the binding and every stored setting, then reboots - the same end state
+// as erasing the NVS partition with esptool, without needing a cable. Two-step
+// on purpose: the handset is answered with lcsAskConfirm first, so a stray click
+// cannot erase a bound board mid-event.
+static commandParameter luaCatalystFactoryReset = {
+    {"Factory reset", CRSF_COMMAND},
+    lcsIdle, // step
+    STR_EMPTYSPACE
+};
+
+// Set between confirmation and the deferred reboot so a status poll landing in
+// that window still reports "Resetting..." instead of dropping back to idle.
+static bool catalystFactoryResetPending = false;
 #endif
 
 static int8Parameter luaTargetSysId = {
@@ -559,6 +573,33 @@ void RXEndpoint::registerParameters()
   registerParameter(&luaCatalystInvertCh, [](propertiesCommon* item, uint8_t arg){
     config.SetCatalystInvertCh(arg);
   });
+  registerParameter(&luaCatalystFactoryReset, [this](propertiesCommon* item, uint8_t arg){
+    switch ((commandStep_e)arg)
+    {
+    case lcsClick:
+      sendCommandResponse(&luaCatalystFactoryReset, lcsAskConfirm, "Erase all settings?");
+      break;
+    case lcsConfirmed:
+      catalystFactoryResetPending = true;
+      // Deferred so the response reaches the handset before the reboot, and so
+      // the EEPROM commit does not run inside this callback.
+      deferExecutionMillis(200, []() {
+        config.SetDefaults(true);
+        ESP.restart();
+      });
+      sendCommandResponse(&luaCatalystFactoryReset, lcsExecuting, "Resetting...");
+      break;
+    case lcsQuery:
+      sendCommandResponse(&luaCatalystFactoryReset,
+                          catalystFactoryResetPending ? lcsExecuting : lcsIdle,
+                          catalystFactoryResetPending ? "Resetting..." : STR_EMPTYSPACE);
+      break;
+    default:  // lcsCancel, and anything unexpected
+      catalystFactoryResetPending = false;
+      sendCommandResponse(&luaCatalystFactoryReset, lcsIdle, STR_EMPTYSPACE);
+      break;
+    }
+  });
 #endif
 
 #if defined(PLATFORM_ESP32)
@@ -725,5 +766,25 @@ void RXEndpoint::updateParameters()
     LUA_FIELD_HIDE(luaSourceSysId)
     LUA_FIELD_HIDE(luaTargetSysId)
   }
+
+  // Catalyst: hide the upstream fields this board cannot use. The handset only
+  // renders what the RX advertises, so hiding here takes them out of the menu
+  // without touching the shared parameter definitions - and re-asserting it on
+  // every refresh, the same way the sysid fields above are handled.
+  //
+  //   Protocol / Protocol2 - the Catalyst layout defines no serial pins, so
+  //     there is no flight controller to talk to. Hiding Protocol also removes
+  //     a real footgun: selecting MAVLink suppresses the CRSF battery frame, so
+  //     it would silently cost the voltage readout in the handset.
+  //   SBUS failsafe - only applies to a serial SBUS output.
+  //   Team Race     - FPV racing feature, irrelevant to a combat robot.
+  LUA_FIELD_HIDE(luaSerialProtocol)
+  LUA_FIELD_HIDE(luaSBUSFailsafeMode)
+  LUA_FIELD_HIDE(luaTeamraceFolder)
+  LUA_FIELD_HIDE(luaTeamraceChannel)
+  LUA_FIELD_HIDE(luaTeamracePosition)
+#if defined(PLATFORM_ESP32)
+  LUA_FIELD_HIDE(luaSerial1Protocol)
+#endif
 }
 #endif

@@ -102,8 +102,37 @@ static void servoWriteDshot(eServoOutputMode chMode, uint8_t ch, uint16_t us)
 #endif /* PLATFORM_ESP32 */
 }
 
+#if defined(PLATFORM_ESP32_C3)
+// Catalyst: the last value actually written to each output, so the periodic
+// diagnostics log reports what reached the ESCs rather than re-deriving it from
+// the sticks. Recorded in servoWrite() rather than servoCalcAllChannels()
+// because that is also called with a different write function to capture
+// failsafe values, which would pollute these readings.
+static uint16_t catalystLastUs[PWM_MAX_CHANNELS] = {0};
+// Whether invert-drive was engaged on the last pass, i.e. the assigned channel
+// was past CATALYST_INVERT_US. Distinct from the per-output "inverted" flag in
+// the PWM config, which is a static per-channel setting rather than a live one.
+static bool catalystInvertedThisPass = false;
+
+uint16_t catalystDiagOutputUs(uint8_t ch)
+{
+    return (ch < PWM_MAX_CHANNELS) ? catalystLastUs[ch] : 0;
+}
+
+bool catalystDiagInvertActive()
+{
+    return catalystInvertedThisPass;
+}
+#endif
+
 static void servoWrite(uint8_t ch, uint16_t us)
 {
+#if defined(PLATFORM_ESP32_C3)
+    if (ch < PWM_MAX_CHANNELS)
+    {
+        catalystLastUs[ch] = us;
+    }
+#endif
     const rx_config_pwm_t *chConfig = config.GetPwmChannel(ch);
     const eServoOutputMode chMode = (eServoOutputMode)chConfig->val.mode;
     if (chMode == somDShot || chMode == somDShot3D)
@@ -188,6 +217,10 @@ static constexpr uint16_t CATALYST_INVERT_US = 1600;  // same threshold the ATti
 
 static bool catalystDriveMix(uint16_t &leftUs, uint16_t &rightUs)
 {
+    // Cleared on every entry, so the early returns below cannot leave the
+    // diagnostics flag reporting a stale engagement.
+    catalystInvertedThisPass = false;
+
     const bool mix = config.GetCatalystMix();
     const uint8_t invCh = config.GetCatalystInvertCh();
     if ((!mix && invCh == 0) || GPIO_PIN_PWM_OUTPUTS_COUNT < 2)
@@ -228,6 +261,7 @@ static bool catalystDriveMix(uint16_t &leftUs, uint16_t &rightUs)
             // Upside down mirrors steering and reverses both sides, so the sides
             // swap AND negate. Applied after the mix, before the per-output
             // inverted flag, matching the ATtiny ordering.
+            catalystInvertedThisPass = true;
             const int tmp = left;
             left  = -right;
             right = -tmp;

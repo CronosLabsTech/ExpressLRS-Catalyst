@@ -8,6 +8,11 @@
 void Vbat_enableSlowUpdate(bool enable);
 void Vbat_setCalibrationActive(bool active);
 
+// Smoothed main-battery reading in millivolts - the same value sent as CRSF
+// battery telemetry. Present in every build, unlike the CATALYST_DIAG extremes
+// below, so the periodic diagnostics log can use it.
+int32_t Vbat_getMilliVolts();
+
 #if defined(CATALYST_DIAG)
 // Raw per-sample VBAT excursion tracking (Catalyst diagnostics build only).
 // Telemetry is fed by a 5-deep median-average filter whose entire purpose is

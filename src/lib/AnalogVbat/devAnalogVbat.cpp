@@ -44,6 +44,15 @@ static int32_t diagRawHiMv = INT32_MIN;
 static int32_t diagRawLastMv = 0;
 #endif
 
+// Catalyst: cached copy of the smoothed battery reading. reportVbat() keeps the
+// value in a local, so stash it here for the periodic diagnostics log.
+static int32_t catalystVbatMv = 0;
+
+int32_t Vbat_getMilliVolts()
+{
+    return catalystVbatMv;
+}
+
 static const voltageSource_t voltageSources[VOLTAGE_SOURCE_COUNT] = {
     {HARDWARE_vbat, HARDWARE_vbat_offset, HARDWARE_vbat_scale, HARDWARE_vbat_atten, HARDWARE_vbat_noreading},
 #if defined(PLATFORM_ESP32)
@@ -191,6 +200,8 @@ static void reportVbat()
             }
         }
     }
+
+    catalystVbatMv = sourceMilliVolts[0];
 
     uint32_t now = millis();
 
