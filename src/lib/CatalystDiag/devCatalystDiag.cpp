@@ -58,7 +58,7 @@ static const char *am32ModeStr()
     }
 }
 
-static void banner()
+void CatalystDiag_banner()
 {
     uint8_t serial[CATALYST_SERIAL_BYTES] = {0};
     const char *source;
@@ -101,9 +101,11 @@ static void banner()
 
 static int start()
 {
-    // start() runs at the end of setup(), so the debug UART is up and the
-    // banner is not swallowed the way it would be from initialize().
-    banner();
+    // The banner is NOT printed here. start() runs at the end of
+    // devicesInit(), which an AM32 passthrough boot never reaches - it is
+    // entered from setup() and relay() never returns - so the one boot that
+    // most wants identifying output would be the one without it. setup() calls
+    // CatalystDiag_banner() directly instead, ahead of the passthrough check.
     return CATALYST_DIAG_INTERVAL_MS;
 }
 

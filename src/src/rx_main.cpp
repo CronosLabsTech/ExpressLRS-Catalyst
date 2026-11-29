@@ -2057,6 +2057,15 @@ void setup()
         BackpackOrLogStrm = new NullStream();
         #endif
 
+#if defined(PLATFORM_ESP32_C3)
+        // Identify the board before anything else reaches the log. This sits
+        // here rather than in the diagnostics device's start() so that an AM32
+        // passthrough boot gets it too: passthrough is entered further down in
+        // this function and never returns, so devicesInit() - and every start()
+        // with it - would otherwise never run.
+        CatalystDiag_banner();
+#endif
+
 #if defined(CATALYST_DIAG) && defined(PLATFORM_ESP32)
         // Say why we just booted. If a radio dropout shows up in the log as a fresh
         // boot then it was a reset, not an RF event. BROWNOUT means the supply
