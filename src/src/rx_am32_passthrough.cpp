@@ -35,6 +35,8 @@
 #include <driver/gpio.h>
 #include <esp_rom_gpio.h>
 #include <soc/uart_periph.h>
+#include <soc/io_mux_reg.h>
+#include <soc/gpio_struct.h>
 
 #include "targets.h"
 #include "logging.h"
@@ -69,6 +71,37 @@ static constexpr uint32_t DETECT_SAMPLE_DELAY_US = 10;
 static constexpr uint32_t HOST_ABSENT_MS = 3000;
 
 static uint8_t rxBuffer[RX_BUFFER_SIZE];
+
+#if defined(DEBUG_LOG)
+/**
+ * Dump the routing state of one pad. Only meaningful before UART0 is rebound,
+ * so this is for setup-time use only.
+ *
+ * mcu_sel is the IO_MUX function: 1 (PIN_FUNC_GPIO) means the GPIO matrix owns
+ * the pad's output. Anything else means the pad is in a peripheral function and
+ * silently ignores whatever the matrix routes to it - which is the trap, because
+ * esp_rom_gpio_connect_out_signal() reports no error either way. On the C3 the
+ * two ESC pads are both named after peripherals (GPIO20 is the U0RXD pad,
+ * GPIO4 is MTMS) and func 0 on each is that peripheral, not GPIO.
+ *
+ * out_sel should read as the U0TXD signal index for a pad carrying our TX;
+ * SIG_GPIO_OUT_IDX (128) means plain GPIO output, i.e. nothing routed.
+ */
+static void logPadState(const char *tag, int pin)
+{
+    const uint32_t mux = REG_READ(IO_MUX_GPIO0_REG + (pin * 4));
+    char buf[112];
+    snprintf(buf, sizeof(buf),
+             "AM32 pad %s: gpio%d mcu_sel=%u out_sel=%u oe=%u od=%u (u0txd=%u)",
+             tag, pin,
+             (unsigned)((mux >> MCU_SEL_S) & MCU_SEL_V),
+             (unsigned)GPIO.func_out_sel_cfg[pin].func_sel,
+             (unsigned)((GPIO.enable.data >> pin) & 1u),
+             (unsigned)GPIO.pin[pin].pad_driver,
+             (unsigned)UART_PERIPH_SIGNAL(0, SOC_UART_TX_PIN_IDX));
+    DBGLN("%s", buf);
+}
+#endif
 
 struct Side {
     HardwareSerial *port;
@@ -108,6 +141,8 @@ static void bindSingleWire(HardwareSerial &port, int pin, int uartNum) {
     port.setRxBufferSize(RX_BUFFER_SIZE);
     port.begin(PASSTHRU_BAUD, SERIAL_8N1, pin, pin);
 
+    // port.begin() took the pad to PIN_FUNC_GPIO on its way through
+    // uart_set_pin(), which is what lets the matrix routing below reach it.
     gpio_set_direction((gpio_num_t)pin, GPIO_MODE_INPUT_OUTPUT_OD);
     gpio_set_pull_mode((gpio_num_t)pin, GPIO_PULLUP_ONLY);
 
@@ -435,6 +470,73 @@ bool am32Passthrough_checkAndRun()
     // 1Hz red blink that says so.
     passthruLedBegin();
 
+    // Work out the duplicate mirror NOW. Everything that logs has to happen
+    // before bindSingleWire(Serial, ...) below rematrixes UART0's TX onto the ESC
+    // signal line; after that a DBGLN is transmitted into the ESC rather than out
+    // the debug pad, which is exactly the desync the flush comment warns about.
+    // Nothing may log between that rebind and relay().
+    const bool am32Duplicate = config.GetCatalystAm32Duplicate();
+    const int mirrorPin = (escPin == escLeft) ? escRight : escLeft;
+    if (am32Duplicate)
+    {
+        DBGLN("AM32 passthrough: duplicate mode, mirroring writes to the other ESC");
+    }
+    else
+    {
+        DBGLN("AM32 passthrough: separate mode, only the selected ESC");
+    }
+
+    bindSingleWire(Serial1, hostPin, 1);
+
+    // Duplicate mode: fan UART0's TX out onto the other ESC's signal pad too, so
+    // one configurator session sets up both channels.
+    //
+    // The GPIO matrix allows a single peripheral output on several pads, and
+    // bindSingleWire() already leaves the pads open-drain with pull-ups, so two
+    // drivers on the bus cannot fight. Both ESCs are sitting in their bootloader
+    // already - they share the reset line, so am32HoldReset()/Release() above
+    // moved them together - which means they receive byte-identical commands from
+    // the same starting state and should land on identical EEPROMs. The two
+    // channels are meant to run the same EEPROM anyway: the images are per
+    // customer, not per board.
+    //
+    // The mirrored ESC is written BLIND. A peripheral input can be sourced from
+    // exactly one pad, so only the selected ESC's replies reach UART0's RX and
+    // nothing here checks the other one. Same part, same firmware, same state, so
+    // it should track - but if it matters, move the configurator to the other
+    // channel afterwards and read its settings back.
+    //
+    // Set up BEFORE the UART0 rebind below, not after, for two reasons: it is the
+    // last point at which anything here can log, and uart_set_pin() on the
+    // selected pad does not touch this one's registers, so the routing survives.
+    // (The mirror pad does pick up the tail of this log, but both ESCs are still
+    // held in reset, so nothing is listening yet.)
+    //
+    // The mirror pad is the one pad in this file that never passes through
+    // port.begin(), so nothing has taken its IO_MUX function to PIN_FUNC_GPIO -
+    // it is still at whatever reset and the ROM left it, and on the C3 func 0 of
+    // both candidates is a peripheral (U0RXD on GPIO20, MTMS on GPIO4) rather
+    // than GPIO. A pad in a peripheral function ignores matrix output and
+    // esp_rom_gpio_connect_out_signal() returns nothing to say so, so claim the
+    // pad for GPIO first. Driving the level high before enabling the output keeps
+    // the open-drain pad from briefly pulling the ESC's signal line low.
+    if (am32Duplicate)
+    {
+#if defined(DEBUG_LOG)
+        logPadState("mirror before", mirrorPin);
+#endif
+        esp_rom_gpio_pad_select_gpio(mirrorPin);
+        gpio_set_level((gpio_num_t)mirrorPin, 1);
+        gpio_set_direction((gpio_num_t)mirrorPin, GPIO_MODE_INPUT_OUTPUT_OD);
+        gpio_set_pull_mode((gpio_num_t)mirrorPin, GPIO_PULLUP_ONLY);
+        esp_rom_gpio_connect_out_signal(mirrorPin,
+                                        UART_PERIPH_SIGNAL(0, SOC_UART_TX_PIN_IDX),
+                                        false, false);
+#if defined(DEBUG_LOG)
+        logPadState("mirror after", mirrorPin);
+#endif
+    }
+
     // Flush before rebinding. DBGLN above writes to BackpackOrLogStrm, which on
     // this board IS Serial (UART0 on the GPIO21 debug pad). bindSingleWire() then
     // rematrixes UART0's TX onto the ESC signal line - so anything still sitting
@@ -445,7 +547,6 @@ bool am32Passthrough_checkAndRun()
     Serial.flush();
     Serial1.flush();
 
-    bindSingleWire(Serial1, hostPin, 1);
     bindSingleWire(Serial, escPin, 0);
 
     // Anything the rebind shook loose is not protocol - drop it.

@@ -64,10 +64,13 @@ static selectionParameter luaCatalystMix = {
     STR_EMPTYSPACE
 };
 
+// Duplicate mirrors the configurator's writes onto both ESCs at once, so a
+// two-channel board is set up in one pass. Separate is the old behaviour: only
+// the ESC whose pad the configurator is wired to.
 static selectionParameter luaCatalystAm32 = {
     {"AM32 config", CRSF_TEXT_SELECTION},
     0, // value
-    "Enabled;Disabled",
+    "Disabled;Duplicate;Separate",
     STR_EMPTYSPACE
 };
 
@@ -568,7 +571,7 @@ void RXEndpoint::registerParameters()
     config.SetCatalystMix(arg != 0);
   });
   registerParameter(&luaCatalystAm32, [](propertiesCommon* item, uint8_t arg){
-    config.SetCatalystAm32Blocked(arg != 0);
+    config.SetCatalystAm32Mode(arg);
   });
   registerParameter(&luaCatalystInvertCh, [](propertiesCommon* item, uint8_t arg){
     config.SetCatalystInvertCh(arg);
@@ -709,7 +712,7 @@ void RXEndpoint::updateParameters()
 
 #if defined(PLATFORM_ESP32_C3)
   setTextSelectionValue(&luaCatalystMix, config.GetCatalystMix());
-  setTextSelectionValue(&luaCatalystAm32, config.GetCatalystAm32Blocked());
+  setTextSelectionValue(&luaCatalystAm32, config.GetCatalystAm32Mode());
   setTextSelectionValue(&luaCatalystInvertCh, config.GetCatalystInvertCh());
 #endif
 

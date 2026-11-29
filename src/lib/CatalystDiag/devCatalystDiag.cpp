@@ -48,6 +48,16 @@ static const char *connectionStateStr()
 // leading bytes, so any lot or wafer prefix cannot collapse the range.
 #define CATALYST_SERIAL_BYTES 6
 
+static const char *am32ModeStr()
+{
+    switch (config.GetCatalystAm32Mode())
+    {
+    case 0:  return "disabled";
+    case 1:  return "duplicate";
+    default: return "separate";
+    }
+}
+
 static void banner()
 {
     uint8_t serial[CATALYST_SERIAL_BYTES] = {0};
@@ -150,7 +160,7 @@ static int timeout()
           config.GetCatalystMix() ? "mixed" : "tank",
           invChStr,
           catalystDiagInvertActive() ? "yes" : "no",
-          config.GetCatalystAm32Blocked() ? "disabled" : "enabled");
+          am32ModeStr());
 
     // Outputs 0 and 1 are the drive ESCs; these are the values the mix and the
     // per-channel inverted flag actually produced.

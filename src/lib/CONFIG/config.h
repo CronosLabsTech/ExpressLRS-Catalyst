@@ -255,7 +255,7 @@ typedef struct __attribute__((packed)) {
     uint8_t     catalystMix:1,       // 0 = tank (per-stick), 1 = differential mix
                 catalystAm32Block:1, // 0 = AM32 passthrough allowed, 1 = blocked
                 catalystInvertCh:5,  // 0 = off, else 1-based channel for invert-drive
-                catalystUnused:1;
+                catalystAm32Dup:1;   // with Block==0: 0 = selected ESC only, 1 = mirror to both
     uint8_t     serial1Protocol:4,  // secondary serial protocol
                 serial1Protocol_unused:4;
     uint32_t    flash_discriminator;
@@ -316,6 +316,27 @@ public:
     bool GetCatalystMix() const { return m_config.catalystMix; }
     bool GetCatalystAm32Blocked() const { return m_config.catalystAm32Block; }
     uint8_t GetCatalystInvertCh() const { return m_config.catalystInvertCh; }
+
+    // AM32 passthrough mode: 0 = disabled, 1 = duplicate (mirror writes to both
+    // ESCs), 2 = separate (only the ESC the configurator is wired to).
+    //
+    // Held as two independent bits rather than a 2-bit field so catalystInvertCh
+    // keeps its bit position: these live in upstream's padding and are never
+    // migrated, so moving a field would make every already-bound RX read a
+    // garbage invert channel. An existing config has Dup == 0, which reads as
+    // "separate" - the behaviour it already had.
+    uint8_t GetCatalystAm32Mode() const
+    {
+        if (m_config.catalystAm32Block)
+        {
+            return 0;
+        }
+        return m_config.catalystAm32Dup ? 1 : 2;
+    }
+    bool GetCatalystAm32Duplicate() const
+    {
+        return !m_config.catalystAm32Block && m_config.catalystAm32Dup;
+    }
 #if defined(PLATFORM_ESP32)
     eSerial1Protocol GetSerial1Protocol() const { return (eSerial1Protocol)m_config.serial1Protocol; }
 #endif
@@ -349,6 +370,7 @@ public:
     void SetFailsafeMode(eFailsafeMode failsafeMode);
     void SetCatalystMix(bool mix);
     void SetCatalystAm32Blocked(bool blocked);
+    void SetCatalystAm32Mode(uint8_t mode);
     void SetCatalystInvertCh(uint8_t ch);
     void SetTargetSysId(uint8_t sysID);
     void SetSourceSysId(uint8_t sysID);

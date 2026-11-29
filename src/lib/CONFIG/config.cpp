@@ -1284,6 +1284,8 @@ RxConfig::SetDefaults(bool commit)
     // are the opposite of the memset above, so they must be set explicitly.
     m_config.catalystMix = 1;        // 1 = differential mix
     m_config.catalystAm32Block = 1;  // 1 = AM32 config disabled
+    // catalystAm32Dup stays 0 from the memset. It only has meaning once Block is
+    // cleared, and "separate" is the safer of the two to land on by accident.
 #endif
 
     for (int ch=0; ch<PWM_MAX_CHANNELS; ++ch)
@@ -1447,6 +1449,20 @@ void RxConfig::SetCatalystMix(bool mix)
     if (m_config.catalystMix != mix)
     {
         m_config.catalystMix = mix;
+        m_modified = EVENT_CONFIG_MODEL_CHANGED;
+    }
+}
+
+void RxConfig::SetCatalystAm32Mode(uint8_t mode)
+{
+    // 0 = disabled, 1 = duplicate, 2 = separate. Anything else is treated as
+    // separate rather than silently disabling the passthrough.
+    const uint8_t block = (mode == 0) ? 1 : 0;
+    const uint8_t dup = (mode == 1) ? 1 : 0;
+    if (m_config.catalystAm32Block != block || m_config.catalystAm32Dup != dup)
+    {
+        m_config.catalystAm32Block = block;
+        m_config.catalystAm32Dup = dup;
         m_modified = EVENT_CONFIG_MODEL_CHANGED;
     }
 }
